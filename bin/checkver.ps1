@@ -125,7 +125,11 @@ $Queue | ForEach-Object {
     if ($json.checkver.url) {
         $url = $json.checkver.url
     } else {
-        $url = $json.homepage
+        # $url = $json.homepage
+
+        # It is meaningless to check the homepage in abyss bucket.
+        # So, we use a stable URL as a placeholder to avoid access errors.
+        $url = 'https://raw.githubusercontent.com/abgox/abyss/refs/heads/main/license'
     }
 
     if ($json.checkver.re) {
