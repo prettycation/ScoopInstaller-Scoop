@@ -56,6 +56,7 @@ param(
         }
     })]
     [String] $Dir,
+    [String] $Segment,
     [Switch] $Push,
     [Switch] $Request,
     [Switch] $Help,
@@ -151,7 +152,7 @@ if ($Push) {
     git push origin $OriginBranch
 }
 
-. "$PSScriptRoot\checkver.ps1" -App $App -Dir $Dir -Update -SkipUpdated:$SkipUpdated -ThrowError:$ThrowError
+. "$PSScriptRoot\checkver.ps1" -App $App -Dir $Dir -Update -Segment $Segment -SkipUpdated:$SkipUpdated -ThrowError:$ThrowError
 if ($SpecialSnowflakes) {
     Write-Host "Forcing update on our special snowflakes: $($SpecialSnowflakes -join ',')" -ForegroundColor DarkCyan
     $SpecialSnowflakes | ForEach-Object {
@@ -191,10 +192,26 @@ git diff --name-only HEAD | ForEach-Object {
 }
 
 if ($Push) {
-    Write-Host 'Rebasing local branch before push ...' -ForegroundColor DarkCyan
-    git pull --rebase origin $OriginBranch
-    Write-Host 'Pushing updates ...' -ForegroundColor DarkCyan
-    git push origin $OriginBranch
+    $retryDelay = 15
+    for ($i = 0; $i -lt 5; $i++) {
+        Write-Host 'Rebasing local branch before push ...' -ForegroundColor DarkCyan
+        git pull --rebase origin $OriginBranch
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Pull failed."
+            Write-Warning "Retrying in $retryDelay seconds..."
+            Start-Sleep -Seconds $retryDelay
+            continue
+        }
+        Write-Host 'Pushing updates ...' -ForegroundColor DarkCyan
+        git push origin $OriginBranch
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Push failed."
+            Write-Warning "Retrying in $retryDelay seconds..."
+            Start-Sleep -Seconds $retryDelay
+            continue
+        }
+        break
+    }
 } else {
     Write-Host "Returning to $OriginBranch branch and removing unstaged files ..." -ForegroundColor DarkCyan
     git checkout -f $OriginBranch

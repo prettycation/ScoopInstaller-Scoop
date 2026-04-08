@@ -60,6 +60,7 @@ param(
         }
     })]
     [String] $Dir,
+    [String] $Segment,
     [Switch] $Update,
     [Switch] $ForceUpdate,
     [Switch] $SkipUpdated,
@@ -83,6 +84,14 @@ if ($App -ne '*' -and (Test-Path $App -PathType Leaf)) {
     $files = Get-ChildItem $Dir -Filter "$App.json" -Recurse
 } else {
     throw "'-Dir' parameter required if '-App' is not a filepath!"
+}
+
+if ($Segment) {
+    $start, $end = $Segment.Split('-')
+    $files = $files.Where({
+        $letter = $_.BaseName.ToLower()[0]
+        $letter -ge $start -and $letter -le $end
+    })
 }
 
 $GitHubToken = Get-GitHubToken
