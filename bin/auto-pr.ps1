@@ -143,14 +143,14 @@ a new version of [$app]($homepage) is available.
     }
 }
 
-Write-Host 'Updating ...' -ForegroundColor DarkCyan
-if ($Push) {
-    git pull origin $OriginBranch
-    git checkout $OriginBranch
-} else {
-    git pull upstream $OriginBranch
-    git push origin $OriginBranch
-}
+# Write-Host 'Updating ...' -ForegroundColor DarkCyan
+# if ($Push) {
+#     git pull origin $OriginBranch
+#     git checkout $OriginBranch
+# } else {
+#     git pull upstream $OriginBranch
+#     git push origin $OriginBranch
+# }
 
 . "$PSScriptRoot\checkver.ps1" -App $App -Dir $Dir -Update -Segment $Segment -SkipUpdated:$SkipUpdated -ThrowError:$ThrowError
 if ($SpecialSnowflakes) {
@@ -160,7 +160,17 @@ if ($SpecialSnowflakes) {
     }
 }
 
-git diff --name-only HEAD | ForEach-Object {
+Write-Host
+
+$Change = git diff --name-only HEAD
+
+if (-not $Change) {
+    Write-Host 'No changes to commit.' -ForegroundColor Green
+    return
+}
+
+Write-Host '::group::Committing updates for changed manifests'
+$Change | ForEach-Object {
     $manifest = $_
     if (!$manifest.EndsWith('.json')) {
         return
@@ -190,8 +200,12 @@ git diff --name-only HEAD | ForEach-Object {
         pull_requests $json $app $Upstream $manifest $CommitMessage
     }
 }
+Write-Host '::endgroup::'
+
+Write-Host
 
 if ($Push) {
+    Write-Host '::group::Pushing updates'
     $retryDelay = 15
     for ($i = 0; $i -lt 5; $i++) {
         Write-Host 'Rebasing local branch before push ...' -ForegroundColor DarkCyan
@@ -212,9 +226,12 @@ if ($Push) {
         }
         break
     }
+    Write-Host '::endgroup::'
 } else {
     Write-Host "Returning to $OriginBranch branch and removing unstaged files ..." -ForegroundColor DarkCyan
     git checkout -f $OriginBranch
 }
 
-git reset --hard
+# git reset --hard
+
+Write-Host

@@ -261,6 +261,7 @@ $Queue | ForEach-Object {
 }
 
 function next($er) {
+    Write-Host
     Write-Host "$App`: " -NoNewline
     Write-Host $er -ForegroundColor DarkRed
 }
@@ -409,6 +410,7 @@ while ($in_progress -gt 0) {
     # Skip actual only if versions are same and there is no -f
     if (($ver -eq $expected_ver) -and !$ForceUpdate -and $SkipUpdated) { continue }
 
+    Write-Host
     Write-Host "$app`: " -NoNewline
 
     # version hasn't changed (step over if forced update)
