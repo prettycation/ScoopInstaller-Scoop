@@ -306,6 +306,15 @@ while ($in_progress -gt 0) {
             }
         }
 
+        if ($json.version -in 'pending', 'renamed', 'deprecated', 'virtual') {
+            if(!$SkipUpdated){
+                Write-Host
+                Write-Host "$app`: " -NoNewline
+                Write-Host $json.version -ForegroundColor DarkGreen
+            }
+            continue
+        }
+
         $page = $null
         $source = $url
 
