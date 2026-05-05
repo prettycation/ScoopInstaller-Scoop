@@ -79,19 +79,21 @@ param(
 if ($App -ne '*' -and (Test-Path $App -PathType Leaf)) {
     $Dir = Split-Path $App
     $files = Get-ChildItem $Dir -Filter (Split-Path $App -Leaf)
-} elseif ($Dir) {
+}
+elseif ($Dir) {
     $Dir = Convert-Path $Dir
     $files = Get-ChildItem $Dir -Filter "$App.json" -Recurse
-} else {
+}
+else {
     throw "'-Dir' parameter required if '-App' is not a filepath!"
 }
 
 if ($Segment) {
     $start, $end = $Segment.Split('-')
     $files = $files.Where({
-        $letter = $_.BaseName.ToLower()[0]
-        $letter -ge $start -and $letter -le $end
-    })
+            $letter = $_.BaseName.ToLower()[0]
+            $letter -ge $start -and $letter -le $end
+        })
 }
 
 $GitHubToken = Get-GitHubToken
@@ -117,128 +119,56 @@ Get-Event | Remove-Event
 Get-EventSubscriber | Unregister-Event
 
 # start all downloads
+$in_progress = 0
 $Queue | ForEach-Object {
     $name, $json, $file = $_
 
     $substitutions = Get-VersionSubstitution $json.version # 'autoupdate.ps1'
 
-    $wc = New-Object Net.Webclient
+    $wc = [System.Net.WebClient]::new()
     if ($json.checkver.useragent) {
         $wc.Headers.Add('User-Agent', (substitute $json.checkver.useragent $substitutions))
-    } else {
+    }
+    else {
         $wc.Headers.Add('User-Agent', (Get-UserAgent))
     }
-    Register-ObjectEvent $wc downloadDataCompleted -ErrorAction Stop | Out-Null
 
     # Not Specified
-    if ($json.checkver.url) {
-        $url = $json.checkver.url
-    } else {
-        # $url = $json.homepage
-
-        # It is meaningless to check the homepage in abyss bucket.
-        # So, we use a stable URL as a placeholder to avoid access errors.
-        $url = 'https://raw.githubusercontent.com/abgox/abyss/refs/heads/main/license'
-    }
-
-    if ($json.checkver.re) {
-        $regex = $json.checkver.re
-    } elseif ($json.checkver.regex) {
-        $regex = $json.checkver.regex
-    } else {
-        $regex = ''
-    }
-
+    $regex = ''
     $jsonpath = ''
     $xpath = ''
     $replace = ''
-    $useGithubAPI = $false
 
-    # GitHub
-    if ($regex) {
-        $githubRegex = $regex
-    } else {
-        $githubRegex = '/releases/tag/(?:v|V)?([\d.]+)'
-    }
-    if ($json.checkver -eq 'github') {
-        if (!$json.homepage.StartsWith('https://github.com/')) {
-            error "$name checkver expects the homepage to be a github repository"
+    if ($json.checkver.url) {
+        $url = $json.checkver.url
+        if ($url -like '*api.github.com/*') {
+            $wc.Headers.Add('Authorization', "Bearer $GitHubToken")
         }
-        $url = $json.homepage.TrimEnd('/') + '/releases/latest'
-        $regex = $githubRegex
-        $useGithubAPI = $true
+    }
+    else {
+        # It is meaningless to check the homepage in abyss bucket.
+        # So, we use a stable URL as a placeholder to avoid access errors.
+        $url = 'https://github.com/'
     }
 
-    if ($json.checkver.github) {
-        $url = $json.checkver.github.TrimEnd('/') + '/releases/latest'
-        $regex = $githubRegex
-        $useGithubAPI = $true
-    }
+    $regex = $json.checkver.regex
 
-    # SourceForge
-    if ($regex) {
-        $sourceforgeRegex = $regex
-    } else {
-        $sourceforgeRegex = '(?!\.)([\d.]+)(?<=\d)'
-    }
-    if ($json.checkver -eq 'sourceforge') {
-        if ($json.homepage -match '//(sourceforge|sf)\.net/projects/(?<project>[^/]+)(/files/(?<path>[^/]+))?|//(?<project>[^.]+)\.(sourceforge\.(net|io)|sf\.net)') {
-            $project = $Matches['project']
-            $path = $Matches['path']
-        } else {
-            $project = strip_ext $name
-        }
-        $url = "https://sourceforge.net/projects/$project/rss"
-        if ($path) {
-            $url = $url + '?path=/' + $path.TrimStart('/')
-        }
-        $regex = "CDATA\[/$path/.*?$sourceforgeRegex.*?\]".Replace('//', '/')
-    }
-    if ($json.checkver.sourceforge) {
-        if ($json.checkver.sourceforge -is [System.String] -and $json.checkver.sourceforge -match '(?<project>[\w-]*)(/(?<path>.*))?') {
-            $project = $Matches['project']
-            $path = $Matches['path']
-        } else {
-            $project = $json.checkver.sourceforge.project
-            $path = $json.checkver.sourceforge.path
-        }
-        $url = "https://sourceforge.net/projects/$project/rss"
-        if ($path) {
-            $url = $url + '?path=/' + $path.TrimStart('/')
-        }
-        $regex = "CDATA\[/$path/.*?$sourceforgeRegex.*?\]".Replace('//', '/')
-    }
+    $jsonpath = $json.checkver.jsonpath
 
-    if ($json.checkver.jp) {
-        $jsonpath = $json.checkver.jp
-    }
-    if ($json.checkver.jsonpath) {
-        $jsonpath = $json.checkver.jsonpath
-    }
     if ($json.checkver.xpath) {
         $xpath = $json.checkver.xpath
     }
 
-    if ($json.checkver.replace -is [System.String]) { # If `checkver` is [System.String], it has a method called `Replace`
+    if ($json.checkver.replace -is [string]) {
+        # If `checkver` is [string], it has a method called `Replace`
         $replace = $json.checkver.replace
     }
 
-    if (!$jsonpath -and !$regex -and !$xpath) {
-        $regex = $json.checkver
-    }
-
-    $reverse = $json.checkver.reverse -and $json.checkver.reverse -eq 'true'
-
-    if ($url -like '*api.github.com/*') { $useGithubAPI = $true }
-
-    if ($useGithubAPI -and ($null -ne $GitHubToken)) {
-        $url = $url -replace '//(www\.)?github.com/', '//api.github.com/repos/'
-        $wc.Headers.Add('Authorization', "token $GitHubToken")
-    }
+    $reverse = $json.checkver.reverse -eq 'true'
 
     $url = substitute $url $substitutions
 
-    $state = New-Object psobject @{
+    $state = [psobject]@{
         app      = $name
         file     = $file
         url      = $url
@@ -250,14 +180,16 @@ $Queue | ForEach-Object {
         replace  = $replace
     }
 
-    get_config PRIVATE_HOSTS | Where-Object { $_ -ne $null -and $url -match $_.match } | ForEach-Object {
-        (ConvertFrom-StringData -StringData $_.Headers).GetEnumerator() | ForEach-Object {
-            $wc.Headers[$_.Key] = $_.Value
-        }
-    }
+    # get_config PRIVATE_HOSTS | Where-Object { $_ -ne $null -and $url -match $_.match } | ForEach-Object {
+    #     (ConvertFrom-StringData -StringData $_.Headers).GetEnumerator() | ForEach-Object {
+    #         $wc.Headers[$_.Key] = $_.Value
+    #     }
+    # }
 
     $wc.Headers.Add('Referer', (strip_filename $url))
+    Register-ObjectEvent $wc downloadDataCompleted -ErrorAction Stop | Out-Null
     $wc.DownloadDataAsync($url, $state)
+    $in_progress++
 }
 
 function next($er) {
@@ -267,7 +199,6 @@ function next($er) {
 }
 
 # wait for all to complete
-$in_progress = $Queue.length
 while ($in_progress -gt 0) {
     $ev = Wait-Event
     Remove-Event $ev.SourceIdentifier
@@ -288,6 +219,15 @@ while ($in_progress -gt 0) {
     $expected_ver = $json.version
     $ver = $Version
 
+    if ($json.version -in 'pending', 'renamed', 'deprecated', 'virtual') {
+        if (!$SkipUpdated) {
+            Write-Host
+            Write-Host "$app`: " -NoNewline
+            Write-Host $json.version -ForegroundColor DarkGreen
+        }
+        continue
+    }
+
     $matchesHashtable = @{}
 
     if (!$ver) {
@@ -300,19 +240,11 @@ while ($in_progress -gt 0) {
             if (!$script) {
                 next "$($err.message)`r`nURL $url is not valid"
                 continue
-            } else {
+            }
+            else {
                 # Run script despite URL download failure
                 Write-Host "$($err.message)`r`nURL $url is not valid. Falling back to checkver.script ..."
             }
-        }
-
-        if ($json.version -in 'pending', 'renamed', 'deprecated', 'virtual') {
-            if(!$SkipUpdated){
-                Write-Host
-                Write-Host "$app`: " -NoNewline
-                Write-Host $json.version -ForegroundColor DarkGreen
-            }
-            continue
         }
 
         $page = $null
@@ -358,14 +290,15 @@ while ($in_progress -gt 0) {
         if ($xpath) {
             $xml = [xml]$page
             # Find all `significant namespace declarations` from the XML file
-            $nsList = $xml.SelectNodes("//namespace::*[not(. = ../../namespace::*)]")
+            $nsList = $xml.SelectNodes('//namespace::*[not(. = ../../namespace::*)]')
             # Then add them into the NamespaceManager
             $nsmgr = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
             $nsList | ForEach-Object {
                 if ($_.LocalName -eq 'xmlns') {
                     $nsmgr.AddNamespace('ns', $_.Value)
                     $xpath = $xpath -replace '/([^:/]+)((?=/)|(?=$))', '/ns:$1'
-                } else {
+                }
+                else {
                     $nsmgr.AddNamespace($_.LocalName, $_.Value)
                 }
             }
@@ -391,7 +324,8 @@ while ($in_progress -gt 0) {
             $re = New-Object System.Text.RegularExpressions.Regex($regexp)
             if ($reverse) {
                 $match = $re.Matches($page) | Select-Object -Last 1
-            } else {
+            }
+            else {
                 $match = $re.Matches($page) | Select-Object -First 1
             }
 
@@ -404,7 +338,8 @@ while ($in_progress -gt 0) {
                 if (!$ver) {
                     $ver = $matchesHashtable['version']
                 }
-            } else {
+            }
+            else {
                 next "couldn't match '$regexp' in $source"
                 continue
             }
@@ -434,7 +369,8 @@ while ($in_progress -gt 0) {
 
     if ($json.autoupdate -and $update_available) {
         Write-Host ' autoupdate available' -ForegroundColor Cyan
-    } else {
+    }
+    else {
         Write-Host ''
     }
 
@@ -447,10 +383,12 @@ while ($in_progress -gt 0) {
         }
         try {
             Invoke-AutoUpdate $app $file $json $ver $matchesHashtable # 'autoupdate.ps1'
-        } catch {
+        }
+        catch {
             if ($ThrowError) {
                 throw $_
-            } else {
+            }
+            else {
                 error $_.Exception.Message
             }
         }
